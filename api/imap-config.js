@@ -52,7 +52,8 @@ export default async function handler(req, res) {
       if (user && user.imap_email) {
         return res.status(200).json({
           email: user.imap_email,
-          password: decrypt(user.imap_password) || '',
+          password: '', // FIX: khong tra mat khau IMAP ra ngoai nua (truoc day API tra mat khau da giai ma cho bat ky ai goi)
+          hasPassword: !!user.imap_password,
           host: user.imap_host,
           port: user.imap_port || 993,
           allowedSenders: user.imap_allowed_senders || 'info@account.netflix.com,netflix@netflix.com',
@@ -68,7 +69,8 @@ export default async function handler(req, res) {
       if (shared) {
         return res.status(200).json({
           email: shared.email,
-          password: decrypt(shared.password) || '',
+          password: '', // FIX: khong tra mat khau IMAP ra ngoai nua
+          hasPassword: !!shared.password,
           host: shared.host,
           port: shared.port || 993,
           allowedSenders: shared.allowed_senders || 'info@account.netflix.com,netflix@netflix.com',
@@ -92,7 +94,8 @@ export default async function handler(req, res) {
       if (!shared) return res.status(404).json({ error: 'No shared config' });
       return res.status(200).json({
         email: shared.email,
-        password: decrypt(shared.password) || '',
+        password: '', // FIX: khong tra mat khau IMAP ra ngoai nua
+        hasPassword: !!shared.password,
         host: shared.host,
         port: shared.port || 993,
         allowedSenders: shared.allowed_senders || '',
