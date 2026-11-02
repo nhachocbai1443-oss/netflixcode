@@ -12,6 +12,10 @@ interface State {
 }
 
 class ErrorBoundary extends Component<Props, State> {
+  // Đếm số lần đã tự recover liên tiếp, để tránh lặp vô hạn
+  // nếu lỗi lặp lại thật trên mọi lần render.
+  private recoverAttempts = 0;
+
   constructor(props: Props) {
     super(props);
     this.state = { hasError: false, error: null };
@@ -22,14 +26,35 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error) {
-    // Tự động recover với lỗi removeChild (thường do race condition trên mobile)
-    if (
+    // Tự động recover với lỗi removeChild / insertBefore
+    // (thường do race condition trên mobile: React đang chèn/xoá
+    // nút DOM thì nút tham chiếu đã không còn là con của nút cha nữa).
+    // Trước đây code chỉ xử lý removeChild, nên insertBefore
+    // vẫn rơi ra màn hình lỗi khi bấm "Lấy mã Netflix mới nhất"
+    // trên điện thoại, trong khi máy tính không bị.
+    const message = (error.message || "").toLowerCase();
+    const isDomRaceError =
       error.name === "NotFoundError" &&
-      error.message &&
-      error.message.toLowerCase().includes("removechild")
-    ) {
+      (message.includes("removechild") ||
+        message.includes("insertbefore"));
+
+    if (isDomRaceError && this.recoverAttempts < 2) {
+      this.recoverAttempts += 1;
       // Reset state để thử render lại thay vì hiện màn hình lỗi
       this.setState({ hasError: false, error: null });
+    }
+    // Nếu đã thử 2 lần mà vẫn lỗi, hoặc lỗi không thuộc nhóm
+    // race condition trên, giữ nguyên màn hình lỗi để user
+    // bấm "Tải lại trang" thay vì lặp vô hạn.
+  }
+
+  componentDidUpdate(_prevProps: Props, prevState: State) {
+    // Render lại thành công sau một lần recover thì reset bộ đếm,
+    // để lần gặp race condition sau đó vẫn được recover tiếp.
+    // Render lại mà thất bại thì hàm này không chạy, bộ đếm
+    // được giữ nguyên nên vẫn chặn được vòng lặp.
+    if (prevState.hasError && !this.state.hasError) {
+      this.recoverAttempts = 0;
     }
   }
 
