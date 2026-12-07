@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 function corsHeaders(res) {
   res.setHeader('Access-Control-Allow-Credentials', true);
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST,DELETE');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,POST,DELETE,PATCH');
   res.setHeader('Access-Control-Allow-Headers', 'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version');
 }
 
@@ -121,6 +121,49 @@ export default async function handler(req, res) {
     } catch (err) {
       if ((err.message || '').includes('expires_at')) {
         return res.status(400).json({ error: 'Chưa chạy file SQL hẹn giờ trong Supabase nên chưa đặt được thời gian hết hạn.' });
+      }
+      return res.status(500).json({ error: err.message });
+    }
+  }
+
+  // PATCH /api/admin-users?userId=xxx — sửa thời hạn (null = vĩnh viễn)
+  if (req.method === 'PATCH') {
+    const { userId } = req.query;
+    const { expiresAt } = req.body || {};
+    if (!userId) return res.status(400).json({ error: 'userId is required' });
+    let expiresAtISO = null;
+    if (expiresAt) {
+      const t = new Date(expiresAt).getTime();
+      if (Number.isNaN(t)) return res.status(400).json({ error: 'Thời gian hết hạn không hợp lệ' });
+      if (t <= Date.now()) return res.status(400).json({ error: 'Thời gian hết hạn phải ở tương lai' });
+      expiresAtISO = new Date(t).toISOString();
+    }
+    try {
+      const { data: target, error: targetErr } = await supabase
+        .from('users')
+        .select('id, is_admin')
+        .eq('id', userId)
+        .single();
+      if (targetErr || !target) return res.status(404).json({ error: 'User không tồn tại' });
+      if (target.is_admin) return res.status(400).json({ error: 'Không đặt hẹn giờ cho admin' });
+      const { data: updated, error } = await supabase
+        .from('users')
+        .update({ expires_at: expiresAtISO })
+        .eq('id', userId)
+        .select('id, username, is_admin, imap_email, created_at, expires_at')
+        .single();
+      if (error) throw error;
+      return res.status(200).json({
+        id: updated.id,
+        username: updated.username,
+        isAdmin: updated.is_admin || false,
+        createdAt: updated.created_at,
+        expiresAt: updated.expires_at || null,
+        hasImapConfigured: !!updated.imap_email,
+      });
+    } catch (err) {
+      if ((err.message || '').includes('expires_at')) {
+        return res.status(400).json({ error: 'Chưa chạy file SQL hẹn giờ trong Supabase nên chưa sửa được thời hạn.' });
       }
       return res.status(500).json({ error: err.message });
     }

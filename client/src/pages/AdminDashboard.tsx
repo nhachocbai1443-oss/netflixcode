@@ -12,7 +12,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import {
   Tv2, Users, Settings, LogOut, Trash2, Loader2,
   Shield, Mail, Server, Lock, RefreshCw, CheckCircle2,
-  AlertCircle, Eye, EyeOff, Globe, X, UserPlus, Wifi, Clock
+  AlertCircle, Eye, EyeOff, Globe, X, UserPlus, Wifi, Clock, Pencil
 } from "lucide-react";
 import { DateTimePicker } from "@/components/DateTimePicker";
 
@@ -43,6 +43,15 @@ function formatDateTime(value: string): string {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+// Đổi ISO (UTC) từ server sang "YYYY-MM-DDTHH:mm" (giờ địa phương) cho DateTimePicker
+function toInputValue(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 // Còn bao lâu thì hết hạn (VD: "Còn 3 ngày", "Còn 2 giờ", "Đã hết hạn")
@@ -168,6 +177,9 @@ function UsersTab() {
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [editExpiryUser, setEditExpiryUser] = useState<UserItem | null>(null);
+  const [editExpiresAt, setEditExpiresAt] = useState("");
+  const [isSavingExpiry, setIsSavingExpiry] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   const loadUsers = useCallback(async (silent = false) => {
@@ -250,6 +262,46 @@ function UsersTab() {
       toast.error(err.message);
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const openEditExpiry = (user: UserItem) => {
+    setEditExpiryUser(user);
+    setEditExpiresAt(toInputValue(user.expiresAt));
+  };
+
+  const handleSaveExpiry = async () => {
+    if (!editExpiryUser) return;
+    let expiresAtISO: string | null = null;
+    if (editExpiresAt) {
+      const t = new Date(editExpiresAt).getTime();
+      if (Number.isNaN(t)) {
+        toast.error("Thời gian hết hạn không hợp lệ");
+        return;
+      }
+      if (t <= Date.now()) {
+        toast.error("Thời gian hết hạn phải ở tương lai");
+        return;
+      }
+      expiresAtISO = new Date(t).toISOString();
+    }
+    setIsSavingExpiry(true);
+    try {
+      const res = await fetch(`/api/admin-users?userId=${editExpiryUser.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ expiresAt: expiresAtISO }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Sửa thời hạn thất bại");
+      toast.success(expiresAtISO ? "Đã sửa thời hạn" : "Đã đổi thành dùng vĩnh viễn");
+      setEditExpiryUser(null);
+      setEditExpiresAt("");
+      loadUsers();
+    } catch (err: any) {
+      toast.error(err.message);
+    } finally {
+      setIsSavingExpiry(false);
     }
   };
 
@@ -336,19 +388,31 @@ function UsersTab() {
                       </span>
                     )}
                   </div>
-                  <div className="min-w-0">
-                    {user.expiresAt ? (
-                      <>
-                        <p className={`text-xs font-medium truncate ${expired ? "text-red-600" : "text-foreground"}`}>
-                          {formatDateTime(user.expiresAt)}
-                        </p>
-                        <p className={`text-[11px] flex items-center gap-1 mt-0.5 ${expired ? "text-red-600" : soon ? "text-amber-600" : "text-muted-foreground"}`}>
-                          <Clock className="w-3 h-3 shrink-0" />
-                          {remainingText(user.expiresAt, now)}
-                        </p>
-                      </>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">Vĩnh viễn</span>
+                  <div className="min-w-0 flex items-start gap-1.5">
+                    <div className="min-w-0 flex-1">
+                      {user.expiresAt ? (
+                        <>
+                          <p className={`text-xs font-medium truncate ${expired ? "text-red-600" : "text-foreground"}`}>
+                            {formatDateTime(user.expiresAt)}
+                          </p>
+                          <p className={`text-[11px] flex items-center gap-1 mt-0.5 ${expired ? "text-red-600" : soon ? "text-amber-600" : "text-muted-foreground"}`}>
+                            <Clock className="w-3 h-3 shrink-0" />
+                            {remainingText(user.expiresAt, now)}
+                          </p>
+                        </>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">Vĩnh viễn</span>
+                      )}
+                    </div>
+                    {!user.isAdmin && (
+                      <button
+                        type="button"
+                        title="Sửa thời hạn"
+                        onClick={() => openEditExpiry(user)}
+                        className="p-1 rounded-md text-muted-foreground hover:text-foreground hover:bg-accent shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 justify-end">
@@ -441,6 +505,34 @@ function UsersTab() {
             >
               {isCreating && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
               Tạo User
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit expiry dialog */}
+      <Dialog open={!!editExpiryUser} onOpenChange={(open) => { if (!open) { setEditExpiryUser(null); setEditExpiresAt(""); } }}>
+        <DialogContent className="bg-card border-border sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-foreground">Sửa thời hạn — @{editExpiryUser?.username}</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Đổi ngày giờ user tự động bị xóa. Xóa ngày giờ thì user dùng vĩnh viễn.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1.5 py-1">
+            <Label className="text-foreground text-sm">Hết hạn lúc (không bắt buộc)</Label>
+            <DateTimePicker value={editExpiresAt} onChange={setEditExpiresAt} />
+            <p className="text-xs text-muted-foreground">Để trống = dùng vĩnh viễn. Tới giờ này user sẽ tự động bị xóa khỏi hệ thống.</p>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => { setEditExpiryUser(null); setEditExpiresAt(""); }} className="border-border">Hủy</Button>
+            <Button
+              onClick={handleSaveExpiry}
+              disabled={isSavingExpiry}
+              className="bg-primary hover:bg-primary/90 text-white"
+            >
+              {isSavingExpiry && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
+              Lưu
             </Button>
           </DialogFooter>
         </DialogContent>
