@@ -33,6 +33,12 @@ function encrypt(text) {
   return iv.toString('hex') + ':' + encrypted.toString('hex');
 }
 
+// Mật khẩu đã lưu có giải mã được không (không có mật khẩu thì coi như OK)
+function passwordOk(stored) {
+  if (!stored) return true;
+  return decrypt(stored) !== '';
+}
+
 export default async function handler(req, res) {
   corsHeaders(res);
   if (req.method === 'OPTIONS') { res.status(200).end(); return; }
@@ -54,6 +60,7 @@ export default async function handler(req, res) {
           email: user.imap_email,
           password: '', // FIX: khong tra mat khau IMAP ra ngoai nua (truoc day API tra mat khau da giai ma cho bat ky ai goi)
           hasPassword: !!user.imap_password,
+          passwordOk: passwordOk(user.imap_password),
           host: user.imap_host,
           port: user.imap_port || 993,
           allowedSenders: user.imap_allowed_senders || 'info@account.netflix.com,netflix@netflix.com',
@@ -71,6 +78,7 @@ export default async function handler(req, res) {
           email: shared.email,
           password: '', // FIX: khong tra mat khau IMAP ra ngoai nua
           hasPassword: !!shared.password,
+          passwordOk: passwordOk(shared.password),
           host: shared.host,
           port: shared.port || 993,
           allowedSenders: shared.allowed_senders || 'info@account.netflix.com,netflix@netflix.com',
@@ -96,6 +104,7 @@ export default async function handler(req, res) {
         email: shared.email,
         password: '', // FIX: khong tra mat khau IMAP ra ngoai nua
         hasPassword: !!shared.password,
+        passwordOk: passwordOk(shared.password),
         host: shared.host,
         port: shared.port || 993,
         allowedSenders: shared.allowed_senders || '',
@@ -110,6 +119,14 @@ export default async function handler(req, res) {
     const { userId: uid, email, password, host, port, allowedSenders } = req.body || {};
     if (!uid || !email || !host) return res.status(400).json({ error: 'Missing fields' });
     try {
+      // Lưu mà không nhập mật khẩu thì giữ nguyên mật khẩu cũ — nhưng nếu
+      // mật khẩu cũ đang lỗi giải mã thì phải bắt nhập lại, không được giữ.
+      if (!password) {
+        const { data: cur } = await supabase.from('users').select('imap_password').eq('id', uid).single();
+        if (cur && cur.imap_password && !passwordOk(cur.imap_password)) {
+          return res.status(400).json({ error: 'Mật khẩu IMAP riêng hiện tại đang lỗi giải mã, nhập lại mật khẩu rồi lưu.' });
+        }
+      }
       const updateData = {
         imap_email: email,
         imap_host: host,
@@ -119,6 +136,13 @@ export default async function handler(req, res) {
       if (password) updateData.imap_password = encrypt(password);
       const { error } = await supabase.from('users').update(updateData).eq('id', uid);
       if (error) throw error;
+      // Kiểm tra lại: mật khẩu vừa lưu phải giải mã được
+      if (password) {
+        const { data: saved } = await supabase.from('users').select('imap_password').eq('id', uid).single();
+        if (!saved || decrypt(saved.imap_password) !== password) {
+          return res.status(500).json({ error: 'Lưu không thành công: mật khẩu mã hóa xong không giải mã được, thử lưu lại.' });
+        }
+      }
       return res.status(200).json({ success: true });
     } catch (err) {
       return res.status(500).json({ error: err.message });
@@ -151,9 +175,15 @@ export default async function handler(req, res) {
       // Upsert vào bảng imap_config
       const { data: existing } = await supabase
         .from('imap_config')
-        .select('id')
+        .select('id, password')
         .eq('is_shared', true)
         .single();
+
+      // Lưu mà không nhập mật khẩu thì giữ nguyên mật khẩu cũ — nhưng nếu
+      // mật khẩu cũ đang lỗi giải mã thì phải bắt nhập lại, không được giữ.
+      if (!password && existing && existing.password && !passwordOk(existing.password)) {
+        return res.status(400).json({ error: 'Mật khẩu IMAP Shared hiện tại đang lỗi giải mã, nhập lại mật khẩu rồi lưu.' });
+      }
 
       const configData = {
         email,
@@ -172,6 +202,13 @@ export default async function handler(req, res) {
         ({ error } = await supabase.from('imap_config').insert(configData));
       }
       if (error) throw error;
+      // Kiểm tra lại: mật khẩu vừa lưu phải giải mã được
+      if (password) {
+        const { data: saved } = await supabase.from('imap_config').select('password').eq('is_shared', true).single();
+        if (!saved || decrypt(saved.password) !== password) {
+          return res.status(500).json({ error: 'Lưu không thành công: mật khẩu mã hóa xong không giải mã được, thử lưu lại.' });
+        }
+      }
       return res.status(200).json({ success: true });
     } catch (err) {
       return res.status(500).json({ error: err.message });

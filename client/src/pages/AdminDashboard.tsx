@@ -72,6 +72,8 @@ interface ImapConfigData {
   port: number;
   allowedSenders: string;
   isShared?: boolean;
+  hasPassword?: boolean;
+  passwordOk?: boolean;
 }
 
 export default function AdminDashboard() {
@@ -710,6 +712,13 @@ function UserImapModal({
               )}
             </div>
 
+            {config && !config.isShared && config.hasPassword && config.passwordOk === false && (
+              <div className="flex items-start gap-2.5 p-3 rounded-lg border bg-red-50 border-red-200 text-sm text-red-700">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>Mật khẩu IMAP riêng đang lỗi giải mã — nhập lại mật khẩu rồi bấm Lưu cấu hình.</span>
+              </div>
+            )}
+
             <form onSubmit={handleSave} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div className="col-span-2 space-y-1.5">
@@ -854,6 +863,16 @@ function ImapConfigTab() {
               </>
             )}
           </div>
+
+          {sharedConfig && sharedConfig.hasPassword && sharedConfig.passwordOk === false && (
+            <div className="flex items-start gap-3 p-3.5 rounded-xl border bg-red-50 border-red-200">
+              <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+              <div>
+                <p className="text-sm font-medium text-red-800">Mật khẩu IMAP Shared đang lỗi</p>
+                <p className="text-xs text-red-600">Mật khẩu đã lưu giải mã không được nên khách không lấy được mã. Nhập lại mật khẩu bên dưới rồi bấm Lưu cấu hình Shared.</p>
+              </div>
+            </div>
+          )}
 
           {/* Form */}
           <div className="bg-card rounded-xl border border-border shadow-sm p-5">

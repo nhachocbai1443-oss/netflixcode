@@ -40,6 +40,20 @@ export default async function handler(req, res) {
 
     const encryptedPassword = encrypt(imap_password);
 
+    // Giải mã để kiểm tra lại sau khi lưu
+    const decrypt = (text) => {
+      if (!text) return text;
+      if (!process.env.ENCRYPTION_KEY) return text;
+      if (!text.includes(':')) return text;
+      try {
+        const key = crypto.createHash('sha256').update(process.env.ENCRYPTION_KEY).digest();
+        const parts = text.split(':');
+        const iv = Buffer.from(parts.shift(), 'hex');
+        const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
+        return Buffer.concat([decipher.update(Buffer.from(parts.join(':'), 'hex')), decipher.final()]).toString();
+      } catch { return ''; }
+    };
+
     // Kiểm tra xem user đã tồn tại chưa
     const { data: existingUser } = await supabase
       .from('users')
@@ -92,6 +106,12 @@ export default async function handler(req, res) {
 
     if (result.error) {
       return res.status(400).json({ error: result.error.message });
+    }
+
+    // Kiểm tra lại: mật khẩu vừa lưu phải giải mã được
+    const { data: saved } = await supabase.from('users').select('imap_password').eq('id', result.data.id).single();
+    if (!saved || decrypt(saved.imap_password) !== imap_password) {
+      return res.status(500).json({ error: 'Lưu không thành công: mật khẩu mã hóa xong không giải mã được, thử lưu lại.' });
     }
 
     res.status(200).json({
