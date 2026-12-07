@@ -43,9 +43,22 @@ export default async function handler(req, res) {
     // Kiểm tra xem user đã tồn tại chưa
     const { data: existingUser } = await supabase
       .from('users')
-      .select('id')
+      .select('id, expires_at')
       .eq('username', username)
       .single();
+
+    // User đã hết hạn thì xóa + ghi log, không hồi sinh bằng cách lưu IMAP mới
+    if (existingUser && existingUser.expires_at && new Date(existingUser.expires_at).getTime() <= Date.now()) {
+      try {
+        await supabase.from('deleted_users').insert({
+          username,
+          expires_at: existingUser.expires_at,
+          reason: 'hết hạn',
+        });
+      } catch (_) { /* bảng chưa có (SQL chưa chạy) thì bỏ qua */ }
+      await supabase.from('users').delete().eq('id', existingUser.id);
+      return res.status(400).json({ error: 'User đã hết hạn và đã bị xóa. Tạo lại user mới nếu cần.' });
+    }
 
     let result;
 

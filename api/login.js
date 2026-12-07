@@ -1,5 +1,38 @@
 import { createClient } from '@supabase/supabase-js';
 
+// Ghi 1 dòng vào bảng deleted_users (chỉ username + các mốc thời gian,
+// không lưu mật khẩu hay secret). Best-effort: lỗi thì bỏ qua.
+async function logDeletedUser(supabase, username, expiresAt, reason) {
+  try {
+    await supabase.from('deleted_users').insert({
+      username,
+      expires_at: expiresAt || null,
+      reason,
+    });
+  } catch (_) { /* bảng chưa có (SQL chưa chạy) thì bỏ qua */ }
+}
+
+// Xóa những user thường đã quá hạn (không bao giờ xóa admin),
+// ghi log vào deleted_users. Bọc try/catch để nếu SQL chưa chạy
+// (chưa có cột expires_at / bảng deleted_users) thì API vẫn chạy như cũ.
+async function purgeExpiredUsers(supabase) {
+  try {
+    const now = new Date().toISOString();
+    const { data: expired, error } = await supabase
+      .from('users')
+      .select('id, username, expires_at')
+      .not('expires_at', 'is', null)
+      .lt('expires_at', now)
+      .eq('is_admin', false);
+    if (error || !expired || expired.length === 0) return;
+    const ids = expired.map((u) => u.id);
+    for (const u of expired) {
+      await logDeletedUser(supabase, u.username, u.expires_at, 'hết hạn');
+    }
+    await supabase.from('users').delete().in('id', ids);
+  } catch (_) { /* SQL chưa chạy: bỏ qua */ }
+}
+
 export default async function handler(req, res) {
   // CORS headers
   res.setHeader('Access-Control-Allow-Credentials', true);
@@ -25,16 +58,34 @@ export default async function handler(req, res) {
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
 
   try {
+    // Quét xóa user hết hạn trước (user hết hạn đăng nhập vào sẽ bị xóa + ghi log)
+    await purgeExpiredUsers(supabase);
+
     // Chỉ cho phép đăng nhập nếu username đã được admin tạo sẵn trong database
-    const { data: user, error } = await supabase
+    // (SQL chưa chạy thì lấy như cũ, coi như không có hẹn giờ)
+    let userRes = await supabase
       .from('users')
-      .select('id, username, is_admin, imap_email, created_at')
+      .select('id, username, is_admin, imap_email, created_at, expires_at')
       .eq('username', username)
       .single();
+    if (userRes.error && (userRes.error.message || '').includes('expires_at')) {
+      userRes = await supabase
+        .from('users')
+        .select('id, username, is_admin, imap_email, created_at')
+        .eq('username', username)
+        .single();
+    }
+    const { data: user, error } = userRes;
 
     if (error || !user) {
       // Không tìm thấy user — trả về lỗi, không tự tạo mới
       return res.status(401).json({ error: 'Tài khoản không tồn tại. Liên hệ admin để được cấp quyền truy cập.' });
+    }
+
+    // Chặn user đã quá hạn (phòng trường hợp quét xóa chưa kịp chạy)
+    if (user.expires_at && new Date(user.expires_at).getTime() <= Date.now()) {
+      await purgeExpiredUsers(supabase);
+      return res.status(401).json({ error: 'Tài khoản đã hết hạn. Liên hệ admin để được cấp lại quyền truy cập.' });
     }
 
     res.status(200).json({

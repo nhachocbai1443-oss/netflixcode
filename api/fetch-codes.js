@@ -23,6 +23,39 @@ function decrypt(text) {
   }
 }
 
+// Ghi 1 dòng vào bảng deleted_users (chỉ username + các mốc thời gian,
+// không lưu mật khẩu hay secret). Best-effort: lỗi thì bỏ qua.
+async function logDeletedUser(supabase, username, expiresAt, reason) {
+  try {
+    await supabase.from('deleted_users').insert({
+      username,
+      expires_at: expiresAt || null,
+      reason,
+    });
+  } catch (_) { /* bảng chưa có (SQL chưa chạy) thì bỏ qua */ }
+}
+
+// Xóa những user thường đã quá hạn (không bao giờ xóa admin),
+// ghi log vào deleted_users. Bọc try/catch để nếu SQL chưa chạy
+// (chưa có cột expires_at / bảng deleted_users) thì API vẫn chạy như cũ.
+async function purgeExpiredUsers(supabase) {
+  try {
+    const now = new Date().toISOString();
+    const { data: expired, error } = await supabase
+      .from('users')
+      .select('id, username, expires_at')
+      .not('expires_at', 'is', null)
+      .lt('expires_at', now)
+      .eq('is_admin', false);
+    if (error || !expired || expired.length === 0) return;
+    const ids = expired.map((u) => u.id);
+    for (const u of expired) {
+      await logDeletedUser(supabase, u.username, u.expires_at, 'hết hạn');
+    }
+    await supabase.from('users').delete().in('id', ids);
+  } catch (_) { /* SQL chưa chạy: bỏ qua */ }
+}
+
 // ─── Extract link Netflix từ HTML hoặc text ───────────────────────────────────
 // mailparser decode quoted-printable nhưng giữ &amp; trong href → cần replace
 function extractNetflixLinks(html, text) {
@@ -162,6 +195,13 @@ export default async function handler(req, res) {
     if (userError || !user) {
       clearTimeout(requestTimeout);
       return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Chặn user đã quá hạn: xóa + ghi log rồi báo hết hạn
+    if (user.expires_at && new Date(user.expires_at).getTime() <= Date.now()) {
+      clearTimeout(requestTimeout);
+      await purgeExpiredUsers(supabase);
+      return res.status(403).json({ message: 'Tài khoản đã hết hạn. Liên hệ admin để được cấp lại quyền truy cập.' });
     }
 
     // ── Xác định IMAP config (riêng → shared) ───────────────────────────────

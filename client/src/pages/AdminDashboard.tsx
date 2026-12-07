@@ -12,8 +12,9 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import {
   Tv2, Users, Settings, LogOut, Trash2, Loader2,
   Shield, Mail, Server, Lock, RefreshCw, CheckCircle2,
-  AlertCircle, Eye, EyeOff, Globe, X, UserPlus, Wifi
+  AlertCircle, Eye, EyeOff, Globe, X, UserPlus, Wifi, Clock
 } from "lucide-react";
+import { DateTimePicker } from "@/components/DateTimePicker";
 
 type Tab = "users" | "imap";
 
@@ -22,7 +23,38 @@ interface UserItem {
   username: string;
   isAdmin: boolean;
   createdAt: string;
+  expiresAt: string | null;
   hasImapConfigured: boolean;
+}
+
+interface DeletedUserItem {
+  id: string;
+  username: string;
+  expiresAt: string | null;
+  deletedAt: string;
+  reason: string;
+}
+
+function formatDateTime(value: string): string {
+  return new Date(value).toLocaleString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+// Còn bao lâu thì hết hạn (VD: "Còn 3 ngày", "Còn 2 giờ", "Đã hết hạn")
+function remainingText(expiresAt: string | null, now: number): string {
+  if (!expiresAt) return "Vĩnh viễn";
+  const diff = new Date(expiresAt).getTime() - now;
+  if (diff <= 0) return "Đã hết hạn";
+  const mins = Math.floor(diff / 60000);
+  if (mins < 60) return `Còn ${mins} phút`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Còn ${hours} giờ`;
+  return `Còn ${Math.floor(hours / 24)} ngày`;
 }
 
 interface ImapConfigData {
@@ -128,43 +160,74 @@ function UsersTab() {
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [deleteUserId, setDeleteUserId] = useState<string | null>(null);
   const [newUsername, setNewUsername] = useState("");
+  const [newExpiresAt, setNewExpiresAt] = useState("");
   const [imapUser, setImapUser] = useState<{ id: string; username: string } | null>(null);
   const [imapModalOpen, setImapModalOpen] = useState(false);
   const [users, setUsers] = useState<UserItem[]>([]);
+  const [deletedUsers, setDeletedUsers] = useState<DeletedUserItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isCreating, setIsCreating] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  const loadUsers = useCallback(async () => {
-    setIsLoading(true);
+  const loadUsers = useCallback(async (silent = false) => {
+    if (!silent) setIsLoading(true);
     try {
       const res = await fetch("/api/admin-users");
       if (!res.ok) throw new Error("Không thể tải danh sách users");
       const data = await res.json();
       setUsers(data);
+      // Danh sách user đã xóa (bảng chưa có thì bỏ qua, không báo lỗi)
+      try {
+        const delRes = await fetch("/api/deleted-users");
+        if (delRes.ok) setDeletedUsers(await delRes.json());
+      } catch { /* bỏ qua */ }
     } catch (err: any) {
-      toast.error(err.message || "Lỗi tải users");
+      if (!silent) toast.error(err.message || "Lỗi tải users");
     } finally {
-      setIsLoading(false);
+      if (!silent) setIsLoading(false);
     }
   }, []);
 
-  useEffect(() => { loadUsers(); }, [loadUsers]);
+  useEffect(() => {
+    loadUsers();
+    // Tự làm mới mỗi phút để user hết hạn tự biến mất khỏi danh sách
+    // (server tự xóa + ghi log mỗi khi có API gọi tới).
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      loadUsers(true);
+    }, 60000);
+    return () => clearInterval(timer);
+  }, [loadUsers]);
 
   const handleCreate = async () => {
     if (!newUsername.trim()) return;
+    let expiresAtISO: string | null = null;
+    if (newExpiresAt) {
+      const t = new Date(newExpiresAt).getTime();
+      if (Number.isNaN(t)) {
+        toast.error("Thời gian hết hạn không hợp lệ");
+        return;
+      }
+      if (t <= Date.now()) {
+        toast.error("Thời gian hết hạn phải ở tương lai");
+        return;
+      }
+      expiresAtISO = new Date(t).toISOString();
+    }
     setIsCreating(true);
     try {
       const res = await fetch("/api/admin-users", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: newUsername.trim() }),
+        body: JSON.stringify({ username: newUsername.trim(), expiresAt: expiresAtISO }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Tạo user thất bại");
-      toast.success("Tạo user thành công");
+      toast.success(expiresAtISO ? "Tạo user thành công (sẽ tự xóa khi hết hạn)" : "Tạo user thành công");
       setShowCreateDialog(false);
       setNewUsername("");
+      setNewExpiresAt("");
       loadUsers();
     } catch (err: any) {
       toast.error(err.message);
@@ -201,7 +264,7 @@ function UsersTab() {
           </p>
         </div>
         <Button
-          onClick={() => setShowCreateDialog(true)}
+          onClick={() => { setNewUsername(""); setNewExpiresAt(""); setShowCreateDialog(true); }}
           className="bg-primary hover:bg-primary/90 text-white h-9 shadow-sm"
           size="sm"
         >
@@ -224,15 +287,20 @@ function UsersTab() {
         ) : (
           <>
             {/* Table header */}
-            <div className="grid grid-cols-[1fr_120px_140px_100px] gap-4 px-5 py-3 border-b border-border bg-muted/40">
+            <div className="grid grid-cols-[1fr_110px_130px_180px_100px] gap-4 px-5 py-3 border-b border-border bg-muted/40">
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Username</span>
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Vai trò</span>
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">IMAP</span>
+              <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Hết hạn</span>
               <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wider text-right">Thao tác</span>
             </div>
             <div className="divide-y divide-border">
-              {users.map((user) => (
-                <div key={user.id} className="grid grid-cols-[1fr_120px_140px_100px] gap-4 items-center px-5 py-3.5 hover:bg-muted/20 transition-colors">
+              {users.map((user) => {
+                const expMs = user.expiresAt ? new Date(user.expiresAt).getTime() : null;
+                const expired = expMs !== null && expMs <= now;
+                const soon = expMs !== null && !expired && expMs - now < 24 * 3600 * 1000;
+                return (
+                <div key={user.id} className="grid grid-cols-[1fr_110px_130px_180px_100px] gap-4 items-center px-5 py-3.5 hover:bg-muted/20 transition-colors">
                   <div className="flex items-center gap-3 min-w-0">
                     <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
                       user.isAdmin ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground"
@@ -268,6 +336,21 @@ function UsersTab() {
                       </span>
                     )}
                   </div>
+                  <div className="min-w-0">
+                    {user.expiresAt ? (
+                      <>
+                        <p className={`text-xs font-medium truncate ${expired ? "text-red-600" : "text-foreground"}`}>
+                          {formatDateTime(user.expiresAt)}
+                        </p>
+                        <p className={`text-[11px] flex items-center gap-1 mt-0.5 ${expired ? "text-red-600" : soon ? "text-amber-600" : "text-muted-foreground"}`}>
+                          <Clock className="w-3 h-3 shrink-0" />
+                          {remainingText(user.expiresAt, now)}
+                        </p>
+                      </>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">Vĩnh viễn</span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5 justify-end">
                     <Button
                       variant="outline"
@@ -290,9 +373,36 @@ function UsersTab() {
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </>
+        )}
+      </div>
+
+      {/* User đã xóa */}
+      <div className="bg-card rounded-xl border border-border overflow-hidden shadow-sm">
+        <div className="px-5 py-3 border-b border-border bg-muted/40">
+          <h2 className="text-sm font-semibold text-foreground">User Đã Xóa ({deletedUsers.length})</h2>
+          <p className="text-xs text-muted-foreground mt-0.5">User hết hạn tự động bị xóa, hoặc admin xóa tay</p>
+        </div>
+        {deletedUsers.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-8">Chưa có user nào bị xóa</p>
+        ) : (
+          <div className="divide-y divide-border">
+            {deletedUsers.map((d) => (
+              <div key={d.id} className="flex items-center gap-4 px-5 py-3 hover:bg-muted/20 transition-colors">
+                <p className="text-sm font-medium text-foreground w-40 shrink-0 truncate">{d.username}</p>
+                <p className="text-xs text-muted-foreground flex-1 min-w-0 truncate">
+                  {d.expiresAt ? `Hết hạn: ${formatDateTime(d.expiresAt)} · ` : ""}
+                  Đã xóa: {formatDateTime(d.deletedAt)}
+                </p>
+                <Badge variant="secondary" className="text-xs font-medium shrink-0">
+                  {d.reason === "hết hạn" ? "Hết hạn" : "Xóa tay"}
+                </Badge>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
@@ -316,6 +426,11 @@ function UsersTab() {
               className="bg-input border-border"
               autoFocus
             />
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-foreground text-sm">Hết hạn lúc (không bắt buộc)</Label>
+            <DateTimePicker value={newExpiresAt} onChange={setNewExpiresAt} />
+            <p className="text-xs text-muted-foreground">Để trống = dùng vĩnh viễn. Tới giờ này user sẽ tự động bị xóa khỏi hệ thống.</p>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreateDialog(false)} className="border-border">Hủy</Button>
