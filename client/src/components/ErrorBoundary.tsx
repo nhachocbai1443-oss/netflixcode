@@ -119,3 +119,5 @@ class ErrorBoundary extends Component<Props, State> {
 export default ErrorBoundary;
 
 // Trigger: rebuild bang commit cua chu repo de Vercel khong chan (Hobby + repo rieng tu).
+
+// Repo da public — rebuild sau khi mo public.
