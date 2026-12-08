@@ -51,7 +51,10 @@ export default function PerUserDashboard() {
       return false;
     }
     try {
-      const res = await fetch(`/api/per-get-user?userId=${session.id}`);
+      // Gọi dạng /api/per-get-user/<id> (không phải ?userId=...) vì rewrite
+      // trong vercel.json là /api/per-get-user/:userId; gọi dạng query sẽ
+      // rơi về trang index.html (HTTP 200 giả) và bước kiểm tra thành vô nghĩa.
+      const res = await fetch(`/api/per-get-user/${session.id}`);
       if (!res.ok) {
         kickOut();
         return false;
