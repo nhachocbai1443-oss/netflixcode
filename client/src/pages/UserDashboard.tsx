@@ -41,12 +41,37 @@ export default function UserDashboard() {
   // Dùng ref để tránh setState sau khi component đã unmount
   const isMountedRef = useRef(true);
 
+  // Hết hạn = bị out khỏi web ngay: xóa session, báo 1 câu, về trang đăng nhập
+  const kickOut = () => {
+    clearSession();
+    toast.error("Tài khoản đã hết hạn. Liên hệ admin để được cấp lại quyền truy cập.");
+    navigate("/login", { replace: true });
+  };
+
+  // Hỏi server xem user còn sống không: đã bị xóa/hết hạn → out ngay
+  const validateSession = async () => {
+    if (!session) return false;
+    try {
+      const res = await fetch(`/api/get-user?userId=${session.id}`);
+      if (!res.ok) {
+        kickOut();
+        return false;
+      }
+    } catch {
+      // Mất mạng thì bỏ qua, để lần kiểm tra sau
+    }
+    return true;
+  };
+
   useEffect(() => {
     isMountedRef.current = true;
     if (!session) {
       navigate("/login", { replace: true });
       return;
     }
+    validateSession();
+    // Đang mở web mà tới giờ hết hạn thì tự out trong vòng 1 phút
+    const timer = setInterval(() => { validateSession(); }, 60000);
     fetch(`/api/imap-config?action=user&userId=${session.id}`)
       .then(r => r.json())
       .then(data => {
@@ -55,6 +80,7 @@ export default function UserDashboard() {
       .catch(() => {});
     return () => {
       isMountedRef.current = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -69,6 +95,15 @@ export default function UserDashboard() {
     try {
       const res = await fetch(`/api/fetch-codes?userId=${session.id}`);
       const data = await res.json();
+      // User đã hết hạn/bị xóa trong lúc đang mở web → out về trang đăng nhập
+      if (!res.ok && (res.status === 403 || res.status === 404)) {
+        if (isMountedRef.current) {
+          clearSession();
+          toast.error(data.message || "Tài khoản đã hết hạn. Liên hệ admin để được cấp lại quyền truy cập.");
+          navigate("/login", { replace: true });
+        }
+        return;
+      }
       if (!res.ok) throw new Error(data.message || data.error || "Không thể lấy mã Netflix");
       if (isMountedRef.current) {
         setResult(data as FetchResult);
