@@ -11,6 +11,13 @@
     { "source": "/api/get-user/:userId", "destination": "/api/get-user.js?userId=:userId" },
     { "source": "/api/admin-users", "destination": "/api/admin-users.js" },
     { "source": "/api/imap-config", "destination": "/api/imap-config.js" },
+    { "source": "/api/per-login", "destination": "/api/per.js?route=login" },
+    { "source": "/api/per-fetch-codes", "destination": "/api/per.js?route=fetch-codes" },
+    { "source": "/api/per-get-user/:userId", "destination": "/api/per.js?route=get-user&userId=:userId" },
+    { "source": "/api/per-save-user", "destination": "/api/per.js?route=save-user" },
+    { "source": "/api/per-admin-users", "destination": "/api/per.js?route=admin-users" },
+    { "source": "/api/per-imap-config", "destination": "/api/per.js?route=imap-config" },
+    { "source": "/api/per-deleted-users", "destination": "/api/per.js?route=deleted-users" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]

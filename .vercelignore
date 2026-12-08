@@ -1,0 +1,11 @@
+# Perplexity handlers live in lib/per/ and are served by the single
+# api/per.js router. These api/per-*.js copies stay in git for reference
+# but must NOT deploy as Serverless Functions: Vercel Hobby allows
+# max 12 functions per deployment (8 Netflix + 1 per router = 9).
+api/per-login.js
+api/per-fetch-codes.js
+api/per-get-user.js
+api/per-save-user.js
+api/per-admin-users.js
+api/per-imap-config.js
+api/per-deleted-users.js
