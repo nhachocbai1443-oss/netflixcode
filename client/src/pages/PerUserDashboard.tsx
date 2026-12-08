@@ -35,12 +35,42 @@ export default function PerUserDashboard() {
   // Dùng ref để tránh setState sau khi component đã unmount
   const isMountedRef = useRef(true);
 
+  // Hết hạn = bị out khỏi web ngay: xóa session, báo 1 câu, về trang đăng nhập
+  const kickOut = () => {
+    clearSession();
+    toast.error("Tài khoản đã hết hạn. Liên hệ admin để được cấp lại quyền truy cập.");
+    navigate("/per/login", { replace: true });
+  };
+
+  // Kiểm tra session còn sống không: hết hạn theo giờ trong session,
+  // hoặc server báo user đã bị xóa/hết hạn → out ngay
+  const validateSession = async () => {
+    if (!session) return false;
+    if (session.expiresAt && new Date(session.expiresAt).getTime() <= Date.now()) {
+      kickOut();
+      return false;
+    }
+    try {
+      const res = await fetch(`/api/per-get-user?userId=${session.id}`);
+      if (!res.ok) {
+        kickOut();
+        return false;
+      }
+    } catch {
+      // Mất mạng thì bỏ qua, để lần kiểm tra sau
+    }
+    return true;
+  };
+
   useEffect(() => {
     isMountedRef.current = true;
     if (!session) {
       navigate("/per/login", { replace: true });
       return;
     }
+    validateSession();
+    // Đang mở web mà tới giờ hết hạn thì tự out trong vòng 1 phút
+    const timer = setInterval(() => { validateSession(); }, 60000);
     fetch(`/api/per-imap-config?action=user&userId=${session.id}`)
       .then(r => r.json())
       .then(data => {
@@ -49,6 +79,7 @@ export default function PerUserDashboard() {
       .catch(() => {});
     return () => {
       isMountedRef.current = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -63,6 +94,15 @@ export default function PerUserDashboard() {
     try {
       const res = await fetch(`/api/per-fetch-codes?userId=${session.id}`);
       const data = await res.json();
+      // User đã hết hạn/bị xóa trong lúc đang mở web → out về trang đăng nhập
+      if (!res.ok && (res.status === 403 || res.status === 404)) {
+        if (isMountedRef.current) {
+          clearSession();
+          toast.error(data.message || "Tài khoản đã hết hạn. Liên hệ admin để được cấp lại quyền truy cập.");
+          navigate("/per/login", { replace: true });
+        }
+        return;
+      }
       if (!res.ok) throw new Error(data.message || data.error || "Không thể lấy mã Perplexity");
       if (isMountedRef.current) {
         setResult(data as FetchResult);
