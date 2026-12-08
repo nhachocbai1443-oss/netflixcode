@@ -54,22 +54,15 @@ export default async function handler(req, res) {
   const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_ANON_KEY);
 
   try {
-    // Quét xóa user hết hạn trước (giống login)
-    await purgeExpiredUsers(supabase);
-
-    // SQL chưa chạy thì lấy như cũ (không có cột expires_at)
-    let { data: user, error } = await supabase
+    // Chỉ lấy 3 cột mà bước kiểm tra phiên cần: id, username, expires_at.
+    // (Bản cũ select thêm updated_at — cột này KHÔNG có trong bảng users nên
+    // query lỗi và API luôn trả 404, khiến dashboard đá user ra ngay sau khi
+    // đăng nhập dù chưa tới giờ hết hạn.)
+    const { data: user, error } = await supabase
       .from('users')
-      .select('id, username, imap_email, imap_host, imap_port, created_at, updated_at, expires_at')
+      .select('id, username, expires_at')
       .eq('id', userId)
       .single();
-    if (error && (error.message || '').includes('expires_at')) {
-      ({ data: user, error } = await supabase
-        .from('users')
-        .select('id, username, imap_email, imap_host, imap_port, created_at, updated_at')
-        .eq('id', userId)
-        .single());
-    }
 
     if (error || !user) {
       return res.status(404).json({ error: 'User not found' });
